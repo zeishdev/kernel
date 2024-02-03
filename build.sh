@@ -29,9 +29,10 @@ echo "Uploading to s3://spinupdev/kernel/$NAME ..."
 
 (
   set -x
-  aws s3 sync "$PWD/$NAME" "s3://spinupdev/kernel/$NAME"
+  aws s3 cp "$PWD/$NAME" "s3://spinupdev/kernel/$NAME"
 ) || {
-  echo "Upload failed; please upload manually."
+  echo "Upload failed"
+  exit 1
 }
 
 echo "Uploaded to s3://spinupdev/kernel/$NAME ..."
