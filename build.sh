@@ -3,7 +3,7 @@ set -e
 
 # usage: VERSION=vX.Y build.sh
 
-: "${VERSION:=v5.4}"
+: "${VERSION:=v5.10}"
 : "${WORKDIR:=/tmp/linux}"
 
 cd "$(dirname "$0")"
