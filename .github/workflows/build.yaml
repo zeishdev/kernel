@@ -3,17 +3,26 @@ name: Build
 on:
   push:
     branches: [trunk]
+  pull_request:
 
 jobs:
-  test:
+  build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: Build
-        run: VERSION=v5.10.204 ./build.sh
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: 'ap-south-1'
+      - name: Build kernel
+        run: ARCH=${{ matrix.arch }} VERSION=v6.1 ./build.sh
+
+      - name: Upload kernel archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ matrix.arch }}
+          path: dist/vmlinux-${{ matrix.arch }}-*.tar.gz
+          if-no-files-found: error
