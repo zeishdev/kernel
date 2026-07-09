@@ -4,10 +4,12 @@ on:
   push:
     branches: [trunk]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -18,7 +20,19 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build kernel
-        run: ARCH=${{ matrix.arch }} VERSION=v6.1 ./build.sh
+        run: ARCH=${{ matrix.arch }} VERSION=v6.1 USE_DOCKER=1 ./build.sh
+
+      - name: Verify artifact exists
+        run: |
+          set -euo pipefail
+          ls -lah dist
+          shopt -s nullglob
+          files=(dist/vmlinux-${{ matrix.arch }}-*.tar.gz)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No artifact generated for arch=${{ matrix.arch }}"
+            exit 1
+          fi
+          echo "Artifact: ${files[0]}"
 
       - name: Upload kernel archive
         uses: actions/upload-artifact@v4
@@ -26,3 +40,4 @@ jobs:
           name: kernel-${{ matrix.arch }}
           path: dist/vmlinux-${{ matrix.arch }}-*.tar.gz
           if-no-files-found: error
+          retention-days: 14
