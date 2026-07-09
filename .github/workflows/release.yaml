@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - trunk
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-meta:
+    runs-on: ubuntu-latest
+    outputs:
+      release_name: ${{ steps.meta.outputs.release_name }}
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="v6.1"
+          short_sha="${GITHUB_SHA::7}"
+          tag="kernel-${version}-main-${short_sha}"
+          release_name="kernel ${version} (${short_sha})"
+
+          {
+            echo "release_name=${release_name}"
+            echo "tag=${tag}"
+            echo "version=${version}"
+          } >> "${GITHUB_OUTPUT}"
+
+  build-assets:
+    needs: release-meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build kernel
+        run: ARCH=${{ matrix.arch }} VERSION=${{ needs.release-meta.outputs.version }} USE_DOCKER=1 ./build.sh
+
+      - name: Upload packaged assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-release-${{ matrix.arch }}
+          path: dist/vmlinux-${{ matrix.arch }}-*.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    needs:
+      - release-meta
+      - build-assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download packaged assets
+        uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+          pattern: kernel-release-*
+
+      - name: Create stable alias assets
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          x86_asset="$(ls dist/vmlinux-x86_64-*.tar.gz | head -n1)"
+          arm_asset="$(ls dist/vmlinux-aarch64-*.tar.gz | head -n1)"
+
+          cp "${x86_asset}" dist/kernel-x86_64.tar.gz
+          cp "${arm_asset}" dist/kernel-aarch64.tar.gz
+
+      - name: Write release notes
+        shell: bash
+        run: |
+          cat <<EOF > release-notes.md
+          Automated kernel release from trunk.
+
+          - Version: \`${{ needs.release-meta.outputs.version }}\`
+          - Commit: [\`${{ github.sha }}\`](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
+          EOF
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NAME: ${{ needs.release-meta.outputs.release_name }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ needs.release-meta.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if gh release view "${TAG}" --repo "${REPOSITORY}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" \
+              --notes-file release-notes.md \
+              --repo "${REPOSITORY}" \
+              --title "${RELEASE_NAME}"
+          else
+            gh release create "${TAG}" \
+              --notes-file release-notes.md \
+              --repo "${REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "${RELEASE_NAME}"
+          fi
+
+          gh release upload "${TAG}" dist/* --clobber --repo "${REPOSITORY}"
