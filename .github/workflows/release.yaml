@@ -42,17 +42,18 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, aarch64]
+        flavor: [firecracker, cloud-hypervisor]
     steps:
       - uses: actions/checkout@v4
 
       - name: Build kernel
-        run: ARCH=${{ matrix.arch }} VERSION=${{ needs.release-meta.outputs.version }} USE_DOCKER=1 ./build.sh
+        run: ARCH=${{ matrix.arch }} FLAVOR=${{ matrix.flavor }} VERSION=${{ needs.release-meta.outputs.version }} USE_DOCKER=1 ./build.sh
 
       - name: Upload packaged assets
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-release-${{ matrix.arch }}
-          path: dist/vmlinux-${{ matrix.arch }}-*.tar.gz
+          name: kernel-release-${{ matrix.flavor }}-${{ matrix.arch }}
+          path: dist/*.tar.gz
           if-no-files-found: error
 
   publish-release:
@@ -77,9 +78,13 @@ jobs:
 
           x86_asset="$(ls dist/vmlinux-x86_64-*.tar.gz | head -n1)"
           arm_asset="$(ls dist/vmlinux-aarch64-*.tar.gz | head -n1)"
+          ch_x86_asset="$(ls dist/cloud-hypervisor-kernel-x86_64-*.tar.gz | head -n1)"
+          ch_arm_asset="$(ls dist/cloud-hypervisor-kernel-aarch64-*.tar.gz | head -n1)"
 
           cp "${x86_asset}" dist/kernel-x86_64.tar.gz
           cp "${arm_asset}" dist/kernel-aarch64.tar.gz
+          cp "${ch_x86_asset}" dist/cloud-hypervisor-kernel-x86_64.tar.gz
+          cp "${ch_arm_asset}" dist/cloud-hypervisor-kernel-aarch64.tar.gz
 
       - name: Write release notes
         shell: bash

@@ -14,22 +14,23 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, aarch64]
+        flavor: [firecracker, cloud-hypervisor]
 
     steps:
       - name: Checkout sources
         uses: actions/checkout@v4
 
       - name: Build kernel
-        run: ARCH=${{ matrix.arch }} VERSION=v6.1 USE_DOCKER=1 ./build.sh
+        run: ARCH=${{ matrix.arch }} FLAVOR=${{ matrix.flavor }} VERSION=v6.1 USE_DOCKER=1 ./build.sh
 
       - name: Verify artifact exists
         run: |
           set -euo pipefail
           ls -lah dist
           shopt -s nullglob
-          files=(dist/vmlinux-${{ matrix.arch }}-*.tar.gz)
+          files=(dist/*.tar.gz)
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "No artifact generated for arch=${{ matrix.arch }}"
+            echo "No artifact generated for arch=${{ matrix.arch }} flavor=${{ matrix.flavor }}"
             exit 1
           fi
           echo "Artifact: ${files[0]}"
@@ -37,7 +38,7 @@ jobs:
       - name: Upload kernel archive
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-${{ matrix.arch }}
-          path: dist/vmlinux-${{ matrix.arch }}-*.tar.gz
+          name: kernel-${{ matrix.flavor }}-${{ matrix.arch }}
+          path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 14
