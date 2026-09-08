@@ -1,7 +1,8 @@
 # Firecracker kernel experiment
 
-Status: experimental. This report records builds and direct boot observations;
-it does not recommend changing the production kernel.
+Status: experimental. Updated 2026-09-08. This report records builds and
+direct boot observations; it does not recommend changing the production
+kernel.
 
 ## Reproduction
 
@@ -9,8 +10,10 @@ The deployed control kernel was fetched read-only from `/images/kernel` on the
 benchmark worker. Its config SHA256 is
 `e9d4a0b613ba7c1393347f7d46d90b0bb60366ba895766bb123236efc11f7674`; its
 embedded version is `Linux 6.1.0-zeish+`, built with GCC 13.3 and binutils
-2.42. The matching stable source build resolved to commit
-`830b3c68c1fb1e9176028d02ef86f3cf76aa2476` (`Linux 6.1`).
+2.42. The build used Linux commit
+`830b3c68c1fb1e9176028d02ef86f3cf76aa2476` (`Linux 6.1`), matching the
+deployed kernel's reported version. The deployed source provenance was not
+verified.
 The container ran on an arm64 host with the x86_64 cross compiler:
 
 ```text
@@ -54,11 +57,11 @@ exploratory controls. They must not be compared with the deployed kernel as a
 production upgrade candidate.
 
 The v6.1 rebuild consumed the exact deployed config as input, but its resolved
-`.config` is not byte-identical: the cross compiler identifies itself as
-`x86_64-linux-gnu-gcc`, so Kconfig drops `CONFIG_CC_CAN_LINK` and
-`CONFIG_CC_CAN_LINK_STATIC`; that also drops `CONFIG_BPFILTER_UMH`. The
-rebuilt hashes below therefore identify controlled build artifacts, not an
-exact reproduction of the deployed binary.
+`.config` is not byte-identical: cross-build capability checks left
+`CONFIG_CC_CAN_LINK` and `CONFIG_CC_CAN_LINK_STATIC` unset, which consequently
+dropped `CONFIG_BPFILTER_UMH`. The reason those capability checks differed was
+not verified. The rebuilt hashes below therefore identify controlled build
+artifacts, not an exact reproduction of the deployed binary.
 
 ## Direct boot observation
 
