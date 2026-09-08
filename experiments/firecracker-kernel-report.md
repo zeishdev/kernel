@@ -89,3 +89,13 @@ cd /workspace/.work/current/linux-firecracker
 make ARCH=x86 CROSS_COMPILE=x86_64-linux-gnu- olddefconfig
 make -j8 ARCH=x86 CROSS_COMPILE=x86_64-linux-gnu- vmlinux
 ```
+
+The final interleaved v6.1 direct harness run measured the deployed binary at
+1160.5 ms median (1137-1181 ms) and the rebuilt baseline at 1146.5 ms
+(1127-1164 ms). A separate paired run measured the rebuilt baseline at
+1155.5 ms (1142-1340 ms) and the ACPI candidate at 1138.5 ms (1119-1161 ms),
+about 17 ms or 1.5 percent lower for the listener marker. All runs booted
+successfully. This is a bounded listener-only result, not proof of an
+improvement at the authenticated production readiness boundary; see the
+companion measurements in `zeishdev/compute#141`. No default rollout or
+snapshot compatibility claim follows from it.
