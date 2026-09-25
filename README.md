@@ -13,6 +13,11 @@ fork. `FLAVOR` selects which one to build.
 The build script uses the selected config file directly; no remote preset
 merge.
 
+Firecracker configs keep GPT partition parsing and the virtio block driver
+enabled because template bundle overflow disks are partitioned guest disks.
+The build checks both options after `olddefconfig` so they cannot be silently
+removed from a release kernel.
+
 ```bash
 ./build.sh --print-config-only
 

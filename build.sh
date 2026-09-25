@@ -248,6 +248,8 @@ build_kernel_firecracker() {
   require_enabled .config CONFIG_OVERLAY_FS
   require_enabled .config CONFIG_VSOCKETS
   require_enabled .config CONFIG_VIRTIO_VSOCKETS
+  require_enabled .config CONFIG_EFI_PARTITION
+  require_enabled .config CONFIG_VIRTIO_BLK
 
   if [[ -z "${JOBS}" ]]; then
     JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)"
