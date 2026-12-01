@@ -10,8 +10,8 @@ fork. `FLAVOR` selects which one to build.
 - `microvm-kernel-ci-x86_64-6.1.config`
 - `microvm-kernel-ci-aarch64-6.1.config`
 
-The build script uses the selected config file directly; no remote preset
-merge.
+The build script uses the selected config file and applies the container
+networking options described below.
 
 ```bash
 ./build.sh --print-config-only
@@ -28,7 +28,7 @@ Output: `vmlinux-<arch>-<version>-<sha256>{,.config,.tar.gz}`
 ## Cloud Hypervisor
 
 Builds `cloud-hypervisor/linux` at a pinned commit with upstream's
-`ch_defconfig`, plus one deviation: `CONFIG_IPV6` is force-enabled, because
+`ch_defconfig`. The build enables `CONFIG_IPV6` because
 Depot private networks require an in-guest `fdaa::/16` address and a
 link-local IPv6 gateway that upstream's minimal config disables. Keep the
 pinned commit in sync with
@@ -46,6 +46,13 @@ Output: `cloud-hypervisor-kernel-<arch>-<commit>-<sha256>{,.config,.tar.gz}`
 
 There is no local config file for this flavor — `--list-configs` and
 `KERNEL_CONFIG_PATH` only apply to the Firecracker flavor.
+
+## Container networking
+
+Both flavors build in bridge netfilter, veth, conntrack, NAT, and the legacy
+IPv4 iptables tables used by Docker, including the raw table. The build
+checks that Kconfig retained these options after `olddefconfig`. The Docker
+guest image selects iptables-legacy and disables Docker's IPv6 rules.
 
 ## Build (Docker)
 
