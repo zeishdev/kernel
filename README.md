@@ -57,7 +57,9 @@ guest image selects iptables-legacy and disables Docker's IPv6 rules.
 ## Build (Docker)
 
 Docker is the default and recommended mode for both flavors, including on
-arm Macs.
+arm Macs. The container uses a temporary Linux volume for the source
+checkout because the kernel source requires a case-sensitive filesystem.
+Artifacts remain in the host's `dist/` directory.
 
 ## Output
 

@@ -144,6 +144,8 @@ if [[ "${INSIDE_DOCKER:-0}" != "1" && "${USE_DOCKER}" == "1" ]]; then
     docker_cfg="/workspace/${KERNEL_CONFIG_PATH#${SCRIPT_DIR}/}"
   fi
 
+  # Linux has files that differ only by case. Keep the build tree on
+  # Docker's Linux filesystem so checkout also works on macOS.
   docker run --rm \
     -e INSIDE_DOCKER=1 \
     -e FLAVOR="${FLAVOR}" \
@@ -157,6 +159,7 @@ if [[ "${INSIDE_DOCKER:-0}" != "1" && "${USE_DOCKER}" == "1" ]]; then
     -e DIST_DIR="/workspace/dist" \
     -e JOBS="${JOBS}" \
     -v "${SCRIPT_DIR}:/workspace" \
+    --mount type=volume,destination=/workspace/.work,volume-nocopy \
     -w /workspace \
     "${DOCKER_IMAGE}" \
     /workspace/build.sh "${ORIG_ARGS[@]}"
