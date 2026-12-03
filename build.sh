@@ -144,6 +144,8 @@ if [[ "${INSIDE_DOCKER:-0}" != "1" && "${USE_DOCKER}" == "1" ]]; then
     docker_cfg="/workspace/${KERNEL_CONFIG_PATH#${SCRIPT_DIR}/}"
   fi
 
+  # Linux has files that differ only by case. Keep the build tree on
+  # Docker's Linux filesystem so checkout also works on macOS.
   docker run --rm \
     -e INSIDE_DOCKER=1 \
     -e FLAVOR="${FLAVOR}" \
@@ -157,6 +159,7 @@ if [[ "${INSIDE_DOCKER:-0}" != "1" && "${USE_DOCKER}" == "1" ]]; then
     -e DIST_DIR="/workspace/dist" \
     -e JOBS="${JOBS}" \
     -v "${SCRIPT_DIR}:/workspace" \
+    --mount type=volume,destination=/workspace/.work,volume-nocopy \
     -w /workspace \
     "${DOCKER_IMAGE}" \
     /workspace/build.sh "${ORIG_ARGS[@]}"
@@ -191,6 +194,23 @@ require_enabled() {
     echo "Missing required config: ${opt}=y" >&2
     exit 1
   fi
+}
+
+enable_container_networking() {
+  local option
+  local -a options=(
+    NETFILTER NETFILTER_ADVANCED NETFILTER_XTABLES NF_CONNTRACK NF_NAT
+    BRIDGE BRIDGE_NETFILTER VETH
+    NETFILTER_XT_MATCH_ADDRTYPE NETFILTER_XT_MATCH_CONNTRACK
+    IP_NF_IPTABLES IP_NF_FILTER IP_NF_NAT IP_NF_TARGET_MASQUERADE IP_NF_RAW
+  )
+  for option in "${options[@]}"; do
+    ./scripts/config --file .config --enable "${option}"
+  done
+  make "${make_args[@]}" olddefconfig
+  for option in "${options[@]}"; do
+    require_enabled .config "CONFIG_${option}"
+  done
 }
 
 arch_make_args() {
@@ -240,7 +260,7 @@ build_kernel_firecracker() {
 
   arch_make_args
 
-  make "${make_args[@]}" olddefconfig
+  enable_container_networking
 
   require_enabled .config CONFIG_FUSE_FS
   require_enabled .config CONFIG_PCI
@@ -309,7 +329,7 @@ build_kernel_cloud_hypervisor() {
   # ABI rather than an optional distribution feature. Keep this in sync with
   # depot/scripts/build_cloud_hypervisor_kernel.sh.
   ./scripts/config --file .config --enable IPV6
-  make "${make_args[@]}" olddefconfig
+  enable_container_networking
   if ! grep -qx 'CONFIG_IPV6=y' .config; then
     echo "Cloud Hypervisor kernel configuration did not enable CONFIG_IPV6" >&2
     exit 1
