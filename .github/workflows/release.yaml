@@ -16,38 +16,50 @@ jobs:
       release_name: ${{ steps.meta.outputs.release_name }}
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      exists: ${{ steps.meta.outputs.exists }}
     steps:
       - uses: actions/checkout@v4
 
       - id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          version="v6.1"
-          short_sha="${GITHUB_SHA::7}"
-          tag="kernel-${version}-main-${short_sha}"
-          release_name="kernel ${version} (${short_sha})"
-
+          # The release is named after the kernel it ships plus a revision
+          # (RELEASE_REV), so the tag is known before anything is built and a
+          # push to trunk cannot silently replace an existing release.
+          version="$(./build.sh --print-config-only | sed -n 's/^KERNEL_VERSION=//p')"
+          rev="$(tr -d '[:space:]' < RELEASE_REV)"
+          tag="kernel-${version}-r${rev}"
+          release_name="kernel ${version} r${rev}"
+          exists=false
+          if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            exists=true
+            echo "Release ${tag} already exists; nothing to do (bump RELEASE_REV to republish)."
+          fi
           {
             echo "release_name=${release_name}"
             echo "tag=${tag}"
             echo "version=${version}"
+            echo "exists=${exists}"
           } >> "${GITHUB_OUTPUT}"
 
   build-assets:
     needs: release-meta
+    if: needs.release-meta.outputs.exists != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64, aarch64]
+        arch: [x86_64]
         flavor: [firecracker, cloud-hypervisor]
     steps:
       - uses: actions/checkout@v4
 
       - name: Build kernel
-        run: ARCH=${{ matrix.arch }} FLAVOR=${{ matrix.flavor }} VERSION=${{ needs.release-meta.outputs.version }} USE_DOCKER=1 ./build.sh
+        run: python3 test_config.py && FLAVOR=${{ matrix.flavor }} USE_DOCKER=1 ./build.sh
 
       - name: Upload packaged assets
         uses: actions/upload-artifact@v4
@@ -60,6 +72,7 @@ jobs:
     needs:
       - release-meta
       - build-assets
+    if: needs.release-meta.outputs.exists != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,20 +90,19 @@ jobs:
           set -euo pipefail
 
           x86_asset="$(ls dist/vmlinux-x86_64-*.tar.gz | head -n1)"
-          arm_asset="$(ls dist/vmlinux-aarch64-*.tar.gz | head -n1)"
           ch_x86_asset="$(ls dist/cloud-hypervisor-kernel-x86_64-*.tar.gz | head -n1)"
-          ch_arm_asset="$(ls dist/cloud-hypervisor-kernel-aarch64-*.tar.gz | head -n1)"
 
           cp "${x86_asset}" dist/kernel-x86_64.tar.gz
-          cp "${arm_asset}" dist/kernel-aarch64.tar.gz
           cp "${ch_x86_asset}" dist/cloud-hypervisor-kernel-x86_64.tar.gz
-          cp "${ch_arm_asset}" dist/cloud-hypervisor-kernel-aarch64.tar.gz
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
 
       - name: Write release notes
         shell: bash
         run: |
           cat <<EOF > release-notes.md
-          Automated kernel release from trunk.
+          Automated kernel release from trunk. x86_64 only: aarch64 is not
+          built for this kernel line (the last aarch64 release is
+          `kernel-v6.1-main-f9a6426`).
 
           - Version: \`${{ needs.release-meta.outputs.version }}\`
           - Commit: [\`${{ github.sha }}\`](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
@@ -112,7 +124,12 @@ jobs:
               --repo "${REPOSITORY}" \
               --title "${RELEASE_NAME}"
           else
+            # Never "latest": some deployments still download
+            # releases/latest, so a new kernel is adopted only by pinning
+            # its tag.
             gh release create "${TAG}" \
+              --prerelease \
+              --latest=false \
               --notes-file release-notes.md \
               --repo "${REPOSITORY}" \
               --target "${GITHUB_SHA}" \

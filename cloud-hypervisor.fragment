@@ -1,0 +1,25 @@
+# Cloud Hypervisor-only additions, applied after zeish.fragment. The Cloud
+# Hypervisor kernel is the Firecracker-flavor config (same guest ABI for every
+# workload, whichever VMM runs it) plus what CH's device model needs. The
+# list was derived from cloud-hypervisor/linux `ch_defconfig` (branch
+# ch-6.16.9): every option there that the Firecracker config lacks and CH's
+# devices need. Not carried over: KVM/Hyper-V host code, VFIO, NVMe, framebuffer,
+# EFI stub, HID, kexec, hibernation, NLS codepages, debug options.
+
+# ACPI memory + PCI hotplug (CH `resize`, `add-device`); hotplugged memory must
+# come online without a userspace agent.
+CONFIG_ACPI_HOTPLUG_MEMORY=y
+CONFIG_HOTPLUG_PCI_ACPI=y
+CONFIG_MHP_DEFAULT_ONLINE_TYPE_ONLINE_AUTO=y
+# CONFIG_MHP_DEFAULT_ONLINE_TYPE_OFFLINE is not set
+
+# ACPI power button (graceful `power-button`), serial console discovery.
+CONFIG_ACPI_BUTTON=y
+CONFIG_ACPI_SPCR_TABLE=y
+
+# CH-specific devices.
+CONFIG_FW_CFG_SYSFS=y
+CONFIG_VIRTIO_IOMMU=y
+CONFIG_PVPANIC=y
+CONFIG_PVPANIC_PCI=y
+CONFIG_VSOCKETS_DIAG=y
