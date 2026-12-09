@@ -1,0 +1,2 @@
+# x86_64-only deltas applied after zeish.fragment.
+CONFIG_RANDOMIZE_MEMORY=y

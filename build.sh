@@ -19,24 +19,36 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 : "${KERNEL_REPO_FALLBACK:=https://kernel.googlesource.com/pub/scm/linux/kernel/git/stable/linux https://github.com/gregkh/linux.git}"
 
 : "${FLAVOR:=firecracker}"
+: "${ARCH:=x86_64}"
 : "${USE_DOCKER:=1}"
 : "${DOCKER_IMAGE:=ubuntu:24.04}"
 : "${JOBS:=}"
 
+normalize_arch() {
+  case "$1" in
+    x86_64|amd64) echo "x86_64" ;;
+    aarch64|arm64) echo "aarch64" ;;
+    *) echo "Unsupported ARCH: $1 (want x86_64 or aarch64)" >&2; exit 1 ;;
+  esac
+}
+
+ARCH="$(normalize_arch "${ARCH}")"
+
 usage() {
   cat <<'USAGE'
-Build Zeish guest kernels (x86_64).
+Build Zeish guest kernels (x86_64 and aarch64).
 
 Flags:
   --help               Show help
   --print-config-only  Print resolved settings and exit
   --update-configs     Regenerate the checked-in resolved configs
-                       (base + ci.config + zeish.fragment -> olddefconfig) for
-                       both flavors, then exit. Run after changing the fragment,
+                       (base + ci.config + fragments -> olddefconfig) for
+                       both flavors, then exit. Run after changing a fragment,
                        a base config or KERNEL_VERSION; commit the result.
 
 Environment:
-  FLAVOR           firecracker (vmlinux) | cloud-hypervisor (bzImage)
+  FLAVOR           firecracker | cloud-hypervisor
+  ARCH             x86_64 (default) | aarch64
   KERNEL_VERSION   stable point-release tag (default pinned in this script)
   KERNEL_COMMIT    expected peeled commit of that tag (default pinned)
   KERNEL_REPO      kernel git remote (KERNEL_REPO_FALLBACK is tried if it fails)
@@ -48,8 +60,8 @@ USAGE
 
 config_path() {
   case "$1" in
-    firecracker) echo "${SCRIPT_DIR}/microvm-kernel-ci-x86_64-6.18.config" ;;
-    cloud-hypervisor) echo "${SCRIPT_DIR}/cloud-hypervisor-x86_64-6.18.config" ;;
+    firecracker) echo "${SCRIPT_DIR}/microvm-kernel-ci-${ARCH}-6.18.config" ;;
+    cloud-hypervisor) echo "${SCRIPT_DIR}/cloud-hypervisor-${ARCH}-6.18.config" ;;
     *) echo "Unsupported FLAVOR: $1 (want firecracker or cloud-hypervisor)" >&2; exit 1 ;;
   esac
 }
@@ -90,6 +102,7 @@ fi
 
 if [[ "${PRINT_CONFIG_ONLY}" == "1" ]]; then
   echo "FLAVOR=${FLAVOR}"
+  echo "ARCH=${ARCH}"
   echo "KERNEL_VERSION=${KERNEL_VERSION}"
   echo "KERNEL_COMMIT=${KERNEL_COMMIT}"
   echo "KERNEL_REPO=${KERNEL_REPO}"
@@ -105,6 +118,7 @@ if [[ "${INSIDE_DOCKER:-0}" != "1" && "${USE_DOCKER}" == "1" ]]; then
   docker run --rm \
     -e INSIDE_DOCKER=1 \
     -e FLAVOR="${FLAVOR}" \
+    -e ARCH="${ARCH}" \
     -e KERNEL_VERSION="${KERNEL_VERSION}" \
     -e KERNEL_COMMIT="${KERNEL_COMMIT}" \
     -e KERNEL_REPO="${KERNEL_REPO}" \
@@ -119,9 +133,13 @@ if [[ "${INSIDE_DOCKER:-0}" != "1" && "${USE_DOCKER}" == "1" ]]; then
 fi
 
 install_deps() {
+  local host_arch
+  host_arch="$(normalize_arch "$(uname -m)")"
   local pkgs=(ca-certificates curl git build-essential bc flex bison libelf-dev libssl-dev file xz-utils python3)
-  if [[ "$(uname -m)" != "x86_64" ]]; then
+  if [[ "${ARCH}" == "x86_64" && "${host_arch}" != "x86_64" ]]; then
     pkgs+=(gcc-x86-64-linux-gnu binutils-x86-64-linux-gnu)
+  elif [[ "${ARCH}" == "aarch64" && "${host_arch}" != "aarch64" ]]; then
+    pkgs+=(gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu)
   fi
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
@@ -129,10 +147,20 @@ install_deps() {
   rm -rf /var/lib/apt/lists/*
 }
 
-make_args=(ARCH=x86)
+make_args=()
 setup_make_args() {
-  if [[ "$(uname -m)" != "x86_64" ]]; then
+  local host_arch karch
+  host_arch="$(normalize_arch "$(uname -m)")"
+  if [[ "${ARCH}" == "aarch64" ]]; then
+    karch=arm64
+  else
+    karch=x86
+  fi
+  make_args=("ARCH=${karch}")
+  if [[ "${ARCH}" == "x86_64" && "${host_arch}" != "x86_64" ]]; then
     make_args+=("CROSS_COMPILE=${CROSS_COMPILE:-x86_64-linux-gnu-}")
+  elif [[ "${ARCH}" == "aarch64" && "${host_arch}" != "aarch64" ]]; then
+    make_args+=("CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}")
   fi
 }
 
@@ -173,18 +201,20 @@ checkout_kernel() {
 # Merge a base config with fragments (later wins) and resolve with olddefconfig.
 resolve_config() {
   local flavor="$1"
-  local inputs=()
-  case "${flavor}" in
-    firecracker)
-      inputs=("${SCRIPT_DIR}/bases/firecracker-v1.18.0-microvm-kernel-ci-x86_64-6.18.config"
-              "${SCRIPT_DIR}/bases/firecracker-v1.18.0-ci.config"
-              "${SCRIPT_DIR}/zeish.fragment") ;;
-    cloud-hypervisor)
-      inputs=("${SCRIPT_DIR}/bases/firecracker-v1.18.0-microvm-kernel-ci-x86_64-6.18.config"
-              "${SCRIPT_DIR}/bases/firecracker-v1.18.0-ci.config"
-              "${SCRIPT_DIR}/zeish.fragment"
-              "${SCRIPT_DIR}/cloud-hypervisor.fragment") ;;
-  esac
+  local inputs=(
+    "${SCRIPT_DIR}/bases/firecracker-v1.18.0-microvm-kernel-ci-${ARCH}-6.18.config"
+    "${SCRIPT_DIR}/bases/firecracker-v1.18.0-ci.config"
+    "${SCRIPT_DIR}/zeish.fragment"
+  )
+  if [[ -f "${SCRIPT_DIR}/zeish-${ARCH}.fragment" ]]; then
+    inputs+=("${SCRIPT_DIR}/zeish-${ARCH}.fragment")
+  fi
+  if [[ "${flavor}" == "cloud-hypervisor" ]]; then
+    inputs+=("${SCRIPT_DIR}/cloud-hypervisor.fragment")
+    if [[ -f "${SCRIPT_DIR}/cloud-hypervisor-${ARCH}.fragment" ]]; then
+      inputs+=("${SCRIPT_DIR}/cloud-hypervisor-${ARCH}.fragment")
+    fi
+  fi
   rm -f .config
   ./scripts/kconfig/merge_config.sh -m -r "${inputs[@]}" >/dev/null
   make "${make_args[@]}" olddefconfig
@@ -248,7 +278,15 @@ build_kernel() {
   require_disabled .config CONFIG_MODULES
 
   local ktarget kimage name prefix
-  if [[ "${FLAVOR}" == "firecracker" ]]; then
+  if [[ "${ARCH}" == "aarch64" ]]; then
+    ktarget=Image
+    kimage=arch/arm64/boot/Image
+    if [[ "${FLAVOR}" == "firecracker" ]]; then
+      prefix=vmlinux
+    else
+      prefix=cloud-hypervisor-kernel
+    fi
+  elif [[ "${FLAVOR}" == "firecracker" ]]; then
     ktarget=vmlinux; kimage=vmlinux; prefix=vmlinux
   else
     ktarget=bzImage; kimage=arch/x86/boot/bzImage; prefix=cloud-hypervisor-kernel
@@ -259,7 +297,7 @@ build_kernel() {
 
   local sha
   sha="$(sha256sum "${kimage}" | awk '{print $1}')"
-  name="${prefix}-x86_64-${KERNEL_VERSION}-${sha}"
+  name="${prefix}-${ARCH}-${KERNEL_VERSION}-${sha}"
   cp "${kimage}" "${DIST_DIR}/${name}"
   cp .config "${DIST_DIR}/${name}.config"
   tar -C "${DIST_DIR}" -czf "${DIST_DIR}/${name}.tar.gz" "${name}" "${name}.config"

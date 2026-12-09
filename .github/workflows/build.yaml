@@ -8,20 +8,27 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Native runners: the resolved configs record the compiler (CC_VERSION_TEXT
+    # and friends), so each arch is built and olddefconfig-checked natively.
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64]
+        arch: [x86_64, aarch64]
         flavor: [firecracker, cloud-hypervisor]
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout sources
         uses: actions/checkout@v4
 
       - name: Build kernel
-        run: python3 test_config.py && FLAVOR=${{ matrix.flavor }} USE_DOCKER=1 ./build.sh
+        run: python3 test_config.py && ARCH=${{ matrix.arch }} FLAVOR=${{ matrix.flavor }} USE_DOCKER=1 ./build.sh
 
       - name: Verify artifact exists
         run: |

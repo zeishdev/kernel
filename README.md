@@ -1,21 +1,21 @@
 # Zeish Kernel Builder
 
-This repo is the canonical builder and publisher of Zeish's x86_64 guest kernels. It mirrors
+This repo is the canonical builder and publisher of Zeish's x86_64 and aarch64 guest kernels. It mirrors
 `infrastructure/kernel` in the compute repo (compute PR 187 holds the CVE report, `CVES.md`);
 keep the two in sync.
 
-Builds the x86_64 guest kernel for both VMMs from **one pinned upstream
+Builds the guest kernel for both VMMs and both architectures (`ARCH=x86_64|aarch64`) from **one pinned upstream
 stable release** (`KERNEL_VERSION` / `KERNEL_COMMIT` in `build.sh`, currently
 `v6.18.66`, the newest 6.18 LTS point release when this was written).
 
 | Flavor | Booted by | Artifact | Installed at |
 | --- | --- | --- | --- |
-| `firecracker` | Firecracker (direct boot) | `vmlinux-x86_64-<ver>-<sha256>.tar.gz` | `/images/kernel/vmlinux` |
-| `cloud-hypervisor` | Cloud Hypervisor | `cloud-hypervisor-kernel-x86_64-<ver>-<sha256>.tar.gz` | `/images/cloud-hypervisor/kernel` |
+| `firecracker` | Firecracker (direct boot) | `vmlinux-<arch>-<ver>-<sha256>.tar.gz` (`vmlinux` on x86_64, arm64 `Image` on aarch64) | `/images/kernel/vmlinux` |
+| `cloud-hypervisor` | Cloud Hypervisor | `cloud-hypervisor-kernel-<arch>-<ver>-<sha256>.tar.gz` (`bzImage` on x86_64, arm64 `Image` on aarch64) | `/images/cloud-hypervisor/kernel` |
 
 Nodes fetch the artifacts with `scripts/install_node_artifacts.sh`
-(`KERNEL_RELEASE_TAG`, published as `kernel-x86_64.tar.gz` and
-`cloud-hypervisor-kernel-x86_64.tar.gz`). These are host-build inputs, not
+(`KERNEL_RELEASE_TAG`, published per arch as `kernel-<arch>.tar.gz` and
+`cloud-hypervisor-kernel-<arch>.tar.gz`). These are host-build inputs, not
 runtime node configuration.
 
 ## Files
@@ -23,10 +23,13 @@ runtime node configuration.
 | File | Purpose |
 | --- | --- |
 | `build.sh` | Pinned, reproducible build (Docker by default) and config regeneration |
-| `microvm-kernel-ci-x86_64-6.18.config` | Resolved Firecracker config (checked in, `olddefconfig`-stable) |
-| `cloud-hypervisor-x86_64-6.18.config` | Resolved Cloud Hypervisor config (Firecracker config + CH device model) |
-| `zeish.fragment` | Our deltas over the upstream base: device contract, networking, hardening |
-| `cloud-hypervisor.fragment` | CH-only additions (ACPI hotplug, fw_cfg, virtio-iommu, pvpanic) |
+| `microvm-kernel-ci-<arch>-6.18.config` | Resolved Firecracker config (checked in, `olddefconfig`-stable) |
+| `cloud-hypervisor-<arch>-6.18.config` | Resolved Cloud Hypervisor config (Firecracker config + CH device model) |
+| `zeish.fragment` | Our deltas over the upstream base, shared by both arches: device contract, networking, EROFS, hardening |
+| `zeish-x86_64.fragment` | x86-only deltas |
+| `cloud-hypervisor.fragment` | CH-only additions shared by both arches (fw_cfg, virtio-iommu, pvpanic) |
+| `cloud-hypervisor-x86_64.fragment` | CH x86 additions (ACPI memory and PCI hotplug) |
+| `cloud-hypervisor-aarch64.fragment` | CH arm64 additions: PL011 console (`ttyAMA0`), ACPI, PCIe host, PL061 GPIO power button, PL031 RTC |
 | `bases/` | Verbatim Firecracker v1.18.0 inputs |
 | `CVES.md`, `cve-fixed-*.txt` | CVE delta of the move, from kernel.org CNA data |
 | `test_config.py` | Static checks on the resolved configs and the pin (`python3 test_config.py`) |
@@ -45,13 +48,19 @@ IA32 emulation, XFS, policy routing, ...).
 cd infrastructure/kernel
 FLAVOR=firecracker       ./build.sh   # -> dist/vmlinux-x86_64-v6.18.66-<sha>.tar.gz
 FLAVOR=cloud-hypervisor  ./build.sh   # -> dist/cloud-hypervisor-kernel-x86_64-v6.18.66-<sha>.tar.gz
+ARCH=aarch64 FLAVOR=firecracker      ./build.sh
+ARCH=aarch64 FLAVOR=cloud-hypervisor ./build.sh
 ```
 
 The build fetches the tag, **fails if the tag does not resolve to
 `KERNEL_COMMIT`**, fails if the checked-in config is not a fixed point of
 `olddefconfig` for that tree, asserts the required options, then builds.
 `KBUILD_BUILD_*` are pinned so the same inputs give the same bytes. On an
-Apple-silicon Mac the x86_64 build cross-compiles inside an arm64 container.
+Apple-silicon Mac an x86_64 build cross-compiles inside an arm64 container, and an
+aarch64 build is native. The resolved configs record the compiler version string, so
+regenerate each arch natively (`DOCKER_DEFAULT_PLATFORM=linux/amd64` for x86_64, with
+`ARCH=x86_64 ./build.sh --update-configs`); CI builds each arch on a native runner and
+fails on a config that is not a fixed point there.
 
 Nothing is uploaded; publishing a release is a separate, reviewed step.
 
@@ -66,8 +75,8 @@ Nothing is uploaded; publishing a release is a separate, reviewed step.
    `trunk` publishes `kernel-<version>-r<RELEASE_REV>` exactly once (the workflow skips an
    existing tag) with `SHA256SUMS`. Then bump `KERNEL_RELEASE_TAG` in the compute repo
    (`scripts/install_node_artifacts.sh`, `scripts/stage_node_artifacts.sh`,
-   `components/machined/scripts/test-firecracker.sh`, `tools/devvm/*`). aarch64 is not
-   built for 6.18; arm64 stays on `kernel-v6.1-main-f9a6426`.
+   `components/machined/scripts/test-firecracker.sh`, `tools/devvm/*`; both `KERNEL_RELEASE_TAG` and `KERNEL_RELEASE_TAG_AARCH64`). Each release
+   ships x86_64 and aarch64 assets.
 
 Host requirement: Cloud Hypervisor v55.0 needs a **host** kernel >= 6.8. That is a host
 matter, not a guest-kernel one, but check it before rolling a CH v55 + 6.18 guest set.
