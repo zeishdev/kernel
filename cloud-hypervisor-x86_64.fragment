@@ -1,0 +1,3 @@
+# x86_64 Cloud Hypervisor ACPI hotplug additions.
+CONFIG_ACPI_HOTPLUG_MEMORY=y
+CONFIG_HOTPLUG_PCI_ACPI=y

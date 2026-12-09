@@ -48,18 +48,25 @@ jobs:
   build-assets:
     needs: release-meta
     if: needs.release-meta.outputs.exists != 'true'
-    runs-on: ubuntu-latest
+    # Native runners: the resolved configs record the compiler (CC_VERSION_TEXT
+    # and friends), so each arch is built and olddefconfig-checked natively.
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        arch: [x86_64]
+        arch: [x86_64, aarch64]
         flavor: [firecracker, cloud-hypervisor]
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
 
       - name: Build kernel
-        run: python3 test_config.py && FLAVOR=${{ matrix.flavor }} USE_DOCKER=1 ./build.sh
+        run: python3 test_config.py && ARCH=${{ matrix.arch }} FLAVOR=${{ matrix.flavor }} USE_DOCKER=1 ./build.sh
 
       - name: Upload packaged assets
         uses: actions/upload-artifact@v4
@@ -89,20 +96,20 @@ jobs:
         run: |
           set -euo pipefail
 
-          x86_asset="$(ls dist/vmlinux-x86_64-*.tar.gz | head -n1)"
-          ch_x86_asset="$(ls dist/cloud-hypervisor-kernel-x86_64-*.tar.gz | head -n1)"
-
-          cp "${x86_asset}" dist/kernel-x86_64.tar.gz
-          cp "${ch_x86_asset}" dist/cloud-hypervisor-kernel-x86_64.tar.gz
+          for arch in x86_64 aarch64; do
+            fc_asset="$(ls dist/vmlinux-${arch}-*.tar.gz | head -n1)"
+            ch_asset="$(ls dist/cloud-hypervisor-kernel-${arch}-*.tar.gz | head -n1)"
+            cp "${fc_asset}" "dist/kernel-${arch}.tar.gz"
+            cp "${ch_asset}" "dist/cloud-hypervisor-kernel-${arch}.tar.gz"
+          done
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)
 
       - name: Write release notes
         shell: bash
         run: |
           cat <<EOF > release-notes.md
-          Automated kernel release from trunk. x86_64 only: aarch64 is not
-          built for this kernel line (the last aarch64 release is
-          `kernel-v6.1-main-f9a6426`).
+          Automated kernel release. x86_64 and aarch64, Firecracker and Cloud
+          Hypervisor flavors, all from one pinned upstream stable release.
 
           - Version: \`${{ needs.release-meta.outputs.version }}\`
           - Commit: [\`${{ github.sha }}\`](https://github.com/${{ github.repository }}/commit/${{ github.sha }})

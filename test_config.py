@@ -7,10 +7,15 @@ HERE = pathlib.Path(__file__).parent
 BUILD_SH = (HERE / "build.sh").read_text()
 FRAGMENT = (HERE / "zeish.fragment").read_text()
 
+ARCHES = ("x86_64", "aarch64")
+FLAVOR_PREFIX = {"firecracker": "microvm-kernel-ci", "cloud-hypervisor": "cloud-hypervisor"}
+# (arch, flavor) -> resolved config
 CONFIGS = {
-    "firecracker": HERE / "microvm-kernel-ci-x86_64-6.18.config",
-    "cloud-hypervisor": HERE / "cloud-hypervisor-x86_64-6.18.config",
+    (arch, flavor): HERE / f"{prefix}-{arch}-6.18.config"
+    for arch in ARCHES
+    for flavor, prefix in FLAVOR_PREFIX.items()
 }
+LINUX_BANNER = {"x86_64": "Linux/x86", "aarch64": "Linux/arm64"}
 
 # Guest ABI every Zeish kernel must keep, whichever VMM boots it.
 REQUIRED = (
@@ -34,12 +39,15 @@ REQUIRED = (
     "CONFIG_NAMESPACES", "CONFIG_USER_NS", "CONFIG_CGROUPS", "CONFIG_MEMCG",
     "CONFIG_SECCOMP_FILTER", "CONFIG_BPF_SYSCALL",
     # hardening
-    "CONFIG_STACKPROTECTOR_STRONG", "CONFIG_RANDOMIZE_BASE", "CONFIG_RANDOMIZE_MEMORY",
+    "CONFIG_STACKPROTECTOR_STRONG", "CONFIG_RANDOMIZE_BASE",
     "CONFIG_STRICT_KERNEL_RWX", "CONFIG_VMAP_STACK", "CONFIG_FORTIFY_SOURCE",
     "CONFIG_HARDENED_USERCOPY", "CONFIG_INIT_ON_ALLOC_DEFAULT_ON",
     "CONFIG_SLAB_FREELIST_RANDOM", "CONFIG_SLAB_FREELIST_HARDENED",
     "CONFIG_SHUFFLE_PAGE_ALLOCATOR", "CONFIG_RANDOMIZE_KSTACK_OFFSET_DEFAULT",
 )
+
+# x86-only guest ABI.
+REQUIRED_X86 = ("CONFIG_RANDOMIZE_MEMORY",)
 
 # Must stay off: attack surface a microVM guest never needs.
 FORBIDDEN = (
@@ -55,51 +63,63 @@ def enabled(text, option):
 
 class GuestKernelConfigTest(unittest.TestCase):
     def test_required_options(self):
-        for flavor, path in CONFIGS.items():
+        for (arch, flavor), path in CONFIGS.items():
             text = path.read_text()
-            for option in REQUIRED:
-                with self.subTest(flavor=flavor, option=option):
+            required = REQUIRED + ("CONFIG_EROFS_FS",) + (REQUIRED_X86 if arch == "x86_64" else ())
+            for option in required:
+                with self.subTest(arch=arch, flavor=flavor, option=option):
                     self.assertTrue(enabled(text, option), f"{option} not enabled in {path.name}")
 
     def test_forbidden_options(self):
-        for flavor, path in CONFIGS.items():
+        for (arch, flavor), path in CONFIGS.items():
             text = path.read_text()
             for option in FORBIDDEN:
-                with self.subTest(flavor=flavor, option=option):
+                with self.subTest(arch=arch, flavor=flavor, option=option):
                     self.assertFalse(enabled(text, option), f"{option} enabled in {path.name}")
 
     def test_cloud_hypervisor_is_superset_of_firecracker(self):
         # One guest ABI for every workload: the CH kernel only adds options.
-        fc = {m.group(0) for m in re.finditer(r"^CONFIG_\w+=[ym]$", CONFIGS["firecracker"].read_text(), re.M)}
-        ch = {m.group(0) for m in re.finditer(r"^CONFIG_\w+=[ym]$", CONFIGS["cloud-hypervisor"].read_text(), re.M)}
-        # Values that legitimately differ by VMM or by version string.
-        ignore = {"CONFIG_MHP_DEFAULT_ONLINE_TYPE_OFFLINE=y"}
-        self.assertEqual(sorted((fc - ch) - ignore), [])
+        for arch in ARCHES:
+            fc = {m.group(0) for m in re.finditer(r"^CONFIG_\w+=[ym]$", CONFIGS[(arch, "firecracker")].read_text(), re.M)}
+            ch = {m.group(0) for m in re.finditer(r"^CONFIG_\w+=[ym]$", CONFIGS[(arch, "cloud-hypervisor")].read_text(), re.M)}
+            # Values that legitimately differ by VMM or by version string.
+            ignore = {"CONFIG_MHP_DEFAULT_ONLINE_TYPE_OFFLINE=y"}
+            with self.subTest(arch=arch):
+                self.assertEqual(sorted((fc - ch) - ignore), [])
 
     def test_cloud_hypervisor_device_model(self):
-        text = CONFIGS["cloud-hypervisor"].read_text()
-        for option in ("CONFIG_ACPI_HOTPLUG_MEMORY", "CONFIG_HOTPLUG_PCI_ACPI", "CONFIG_ACPI_BUTTON",
-                       "CONFIG_FW_CFG_SYSFS", "CONFIG_VIRTIO_IOMMU", "CONFIG_PVPANIC_PCI",
-                       "CONFIG_MHP_DEFAULT_ONLINE_TYPE_ONLINE_AUTO"):
-            with self.subTest(option=option):
-                self.assertTrue(enabled(text, option))
+        common = ("CONFIG_ACPI_BUTTON", "CONFIG_FW_CFG_SYSFS", "CONFIG_VIRTIO_IOMMU",
+                  "CONFIG_PVPANIC_PCI", "CONFIG_MHP_DEFAULT_ONLINE_TYPE_ONLINE_AUTO")
+        per_arch = {
+            "x86_64": ("CONFIG_ACPI_HOTPLUG_MEMORY", "CONFIG_HOTPLUG_PCI_ACPI"),
+            # ttyAMA0 console, PCIe/ACPI platform, power button, RTC, DAX.
+            "aarch64": ("CONFIG_SERIAL_AMBA_PL011", "CONFIG_SERIAL_AMBA_PL011_CONSOLE",
+                        "CONFIG_ACPI", "CONFIG_PCI_HOST_GENERIC", "CONFIG_HOTPLUG_PCI_PCIE",
+                        "CONFIG_RTC_DRV_PL031", "CONFIG_GPIO_PL061",
+                        "CONFIG_ARM_GIC_V3", "CONFIG_ARM_GIC_V3_ITS", "CONFIG_FS_DAX"),
+        }
+        for arch in ARCHES:
+            text = CONFIGS[(arch, "cloud-hypervisor")].read_text()
+            for option in common + per_arch[arch]:
+                with self.subTest(arch=arch, option=option):
+                    self.assertTrue(enabled(text, option), f"{option} missing for {arch}")
 
     def test_core_drivers_are_built_in(self):
         # No modules and no initramfs module loading: boot-critical drivers
         # must be =y, not =m.
-        for flavor, path in CONFIGS.items():
+        for (arch, flavor), path in CONFIGS.items():
             text = path.read_text()
             for option in ("CONFIG_VIRTIO_BLK", "CONFIG_VIRTIO_NET", "CONFIG_VIRTIO_VSOCKETS",
                            "CONFIG_EFI_PARTITION", "CONFIG_OVERLAY_FS", "CONFIG_EXT4_FS"):
-                with self.subTest(flavor=flavor, option=option):
+                with self.subTest(arch=arch, flavor=flavor, option=option):
                     self.assertRegex(text, re.compile(rf"^{option}=y$", re.M), f"{option} must be built in")
 
     def test_configs_target_the_pinned_kernel_line(self):
         version = re.search(r'^: "\$\{KERNEL_VERSION:=v(\d+\.\d+)\.\d+\}"', BUILD_SH, re.M)
         self.assertIsNotNone(version, "KERNEL_VERSION pin not found in build.sh")
-        for flavor, path in CONFIGS.items():
-            with self.subTest(flavor=flavor):
-                self.assertIn(f"Linux/x86 {version.group(1)}.", path.read_text().split("\n", 4)[2])
+        for (arch, flavor), path in CONFIGS.items():
+            with self.subTest(arch=arch, flavor=flavor):
+                self.assertIn(f"{LINUX_BANNER[arch]} {version.group(1)}.", path.read_text().split("\n", 4)[2])
 
     def test_pin_is_a_point_release_with_commit(self):
         m = re.search(r'^: "\$\{KERNEL_VERSION:=(v\d+\.\d+\.\d+)\}"', BUILD_SH, re.M)
@@ -112,6 +132,11 @@ class GuestKernelConfigTest(unittest.TestCase):
         for option in REQUIRED:
             with self.subTest(option=option):
                 self.assertRegex(FRAGMENT, re.compile(rf"^{option}=y$", re.M), f"{option} missing from zeish.fragment")
+
+    def test_x86_fragment_forces_x86_requirements(self):
+        text = (HERE / "zeish-x86_64.fragment").read_text()
+        for option in REQUIRED_X86:
+            self.assertRegex(text, re.compile(rf"^{option}=y$", re.M))
 
     def test_modules_stay_off_in_fragment(self):
         self.assertIn("# CONFIG_MODULES is not set", FRAGMENT)
