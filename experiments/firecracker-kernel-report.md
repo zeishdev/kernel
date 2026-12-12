@@ -99,3 +99,42 @@ successfully. This is a bounded listener-only result, not proof of an
 improvement at the authenticated production readiness boundary; see the
 companion measurements in `zeishdev/compute#141`. No default rollout or
 snapshot compatibility claim follows from it.
+
+## x86_64 MMIO resource collision
+
+A 2026-12-10 worker serial capture with Firecracker v1.18.0 and
+`console=ttyS0` recorded both of these messages for the command-line device:
+
+```text
+virtio-mmio virtio-mmio.0: error -EBUSY: can't request region for resource [mem 0xc0001000-0xc0001fff]
+virtio-mmio virtio-mmio.0: probe with driver virtio-mmio failed with error -16
+```
+
+The capture repeats the pair for devices 0 through 10, with 4 KiB
+ranges starting at 0xc0001000 and ending at 0xc000bfff.
+
+[Firecracker v1.18.0 MMIO registration](https://github.com/firecracker-microvm/firecracker/blob/eaf83bb718a559d324613d566eaf776b31a62340/src/vmm/src/device_manager/mmio.rs#L249-L292)
+passes the same address, length and GSI to the kernel command line and
+to the ACPI DSDT. The ACPI device uses hardware ID `LNRO0005`.
+[Linux v6.1's VirtIO MMIO driver](https://github.com/torvalds/linux/blob/830b3c68c1fb1e9176028d02ef86f3cf76aa2476/drivers/virtio/virtio_mmio.c#L686-L835)
+matches ACPI platform devices and, with the legacy option enabled, creates
+another platform device for each `virtio_mmio.device=` argument. Both
+probe through `devm_platform_ioremap_resource`. The
+[resource request](https://github.com/torvalds/linux/blob/830b3c68c1fb1e9176028d02ef86f3cf76aa2476/lib/devres.c#L145-L156)
+returns `-EBUSY` for the second claim on the same address range. This
+occurs even with `pci=off` because both paths use MMIO.
+
+The ACPI candidate disables `CONFIG_VIRTIO_MMIO_CMDLINE_DEVICES` and
+keeps `CONFIG_ACPI=y` and `CONFIG_VIRTIO_MMIO=y`. Use it only with a
+Firecracker configuration that supplies ACPI MMIO devices. The locally
+retained v6.1 resolved configs differ by just this switch. The build
+recipe now verifies both expected settings after Kconfig resolves them.
+
+The September direct boot comparison held the console setup fixed
+(`quiet` and `console=ttyS0` in the
+[benchmark harness](https://github.com/zeishdev/compute/pull/141)).
+Its published metric is time to the listener. Capture both serial logs
+with identical boot arguments and device layout to confirm the December
+error count falls from 22 lines to zero on the target worker. Also check
+guest storage, networking and vsock, plus snapshot/restore and Docker
+bridge networking before promoting the kernel.

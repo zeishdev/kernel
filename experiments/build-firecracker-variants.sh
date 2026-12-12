@@ -16,7 +16,17 @@ if [[ ! -f "$base_config" ]]; then
   exit 1
 fi
 
+base_config="$(cd "$(dirname "$base_config")" && pwd -P)/$(basename "$base_config")"
+for setting in CONFIG_ACPI CONFIG_VIRTIO_MMIO CONFIG_VIRTIO_MMIO_CMDLINE_DEVICES; do
+  if ! grep -qx "${setting}=y" "$base_config"; then
+    echo "base config must enable $setting" >&2
+    exit 1
+  fi
+done
+
 mkdir -p "$work_root" "$dist_root"
+work_root="$(cd "$work_root" && pwd -P)"
+dist_root="$(cd "$dist_root" && pwd -P)"
 variant_dir="$(mktemp -d "${TMPDIR:-/tmp}/zeish-kernel-config.XXXXXX")"
 variant_config="$variant_dir/firecracker-acpi.config"
 cleanup() {
@@ -31,16 +41,16 @@ sed -i.bak \
 rm -f "$variant_config.bak"
 
 build_variant() {
-  local name="$1" config="$2"
+  local name="$1" config="$2" cmdline_devices="$3"
   ARCH="$arch" VERSION="$version" KERNEL_CONFIG_PATH="$config" \
-    USE_DOCKER=0 \
+    FIRECRACKER_CMDLINE_DEVICES="$cmdline_devices" USE_DOCKER=0 FLAVOR=firecracker \
     WORKDIR="$work_root/$name" \
     DIST_DIR="$dist_root/$name" \
     "$repo_dir/build.sh"
 }
 
-build_variant baseline "$base_config"
-build_variant acpi "$variant_config"
+build_variant baseline "$base_config" y
+build_variant acpi "$variant_config" n
 
 echo "Artifacts and resolved configs are under $dist_root."
 echo "Record sha256sum, the source commit, and the compiler before publishing."

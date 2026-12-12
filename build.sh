@@ -249,6 +249,24 @@ build_kernel_firecracker() {
   require_enabled .config CONFIG_VSOCKETS
   require_enabled .config CONFIG_VIRTIO_VSOCKETS
 
+  if [[ -n "${FIRECRACKER_CMDLINE_DEVICES:-}" ]]; then
+    require_enabled .config CONFIG_ACPI
+    require_enabled .config CONFIG_VIRTIO_MMIO
+    case "${FIRECRACKER_CMDLINE_DEVICES}" in
+      y) require_enabled .config CONFIG_VIRTIO_MMIO_CMDLINE_DEVICES ;;
+      n)
+        if ! grep -qx '# CONFIG_VIRTIO_MMIO_CMDLINE_DEVICES is not set' .config; then
+          echo "Expected CONFIG_VIRTIO_MMIO_CMDLINE_DEVICES to be disabled" >&2
+          return 1
+        fi
+        ;;
+      *)
+        echo "FIRECRACKER_CMDLINE_DEVICES must be y or n" >&2
+        return 1
+        ;;
+    esac
+  fi
+
   if [[ -z "${JOBS}" ]]; then
     JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)"
   fi
