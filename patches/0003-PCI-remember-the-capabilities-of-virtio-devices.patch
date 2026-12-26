@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Aaqa Ishtyaq <aaqaishtyaq@gmail.com>
+Date: Sat, 26 Dec 2026 21:43:31 +0000
+Subject: [PATCH] PCI: remember the capabilities of virtio devices
+
+Setting up a device looks for more than ten standard capabilities. Each
+search reads the list from the device again, and a virtio device has six
+entries. In a guest every read is an exit to the VMM. Remember where each
+capability starts after the first walk, for virtio devices only: real
+devices can have quirks that change the list.
+
+Signed-off-by: Aaqa Ishtyaq <aaqaishtyaq@gmail.com>
+---
+ drivers/pci/pci.c   | 45 +++++++++++++++++++++++++++++++++++++++++++++
+ include/linux/pci.h |  2 ++
+ 2 files changed, 47 insertions(+)
+
+diff --git a/drivers/pci/pci.c b/drivers/pci/pci.c
+index 25720f285..f1577e4a1 100644
+--- a/drivers/pci/pci.c
++++ b/drivers/pci/pci.c
+@@ -456,6 +456,48 @@ static u8 __pci_bus_find_cap_start(struct pci_bus *bus,
+ 	return 0;
+ }
+ 
++/*
++ * Remember where each standard capability of a virtio device starts.
++ *
++ * Setting up a device looks for more than ten capabilities, most of which a
++ * virtio device lacks, and each search reads the whole list. Every read is an
++ * exit to the host. The list of a virtio device doesn't change, so one walk
++ * is enough. Real devices can have quirks that show or hide a capability and
++ * keep the search in the hardware.
++ */
++static bool pci_cache_capabilities(struct pci_dev *dev)
++{
++	int ttl = PCI_FIND_CAP_TTL;
++	u8 pos;
++	u16 ent;
++
++	if (dev->cap_pos_valid)
++		return true;
++	if (dev->vendor != PCI_VENDOR_ID_REDHAT_QUMRANET)
++		return false;
++
++	pos = __pci_bus_find_cap_start(dev->bus, dev->devfn, dev->hdr_type);
++	if (pos)
++		pci_bus_read_config_byte(dev->bus, dev->devfn, pos, &pos);
++
++	memset(dev->cap_pos, 0, sizeof(dev->cap_pos));
++	while (pos >= PCI_STD_HEADER_SIZEOF) {
++		u8 id;
++
++		pos = ALIGN_DOWN(pos, 4);
++		pci_bus_read_config_word(dev->bus, dev->devfn, pos, &ent);
++		id = FIELD_GET(PCI_CAP_ID_MASK, ent);
++		if (id == 0xff || !ttl--)
++			return false;
++		if (id <= PCI_CAP_ID_MAX && !dev->cap_pos[id])
++			dev->cap_pos[id] = pos;
++		pos = FIELD_GET(PCI_CAP_LIST_NEXT_MASK, ent);
++	}
++
++	dev->cap_pos_valid = true;
++	return true;
++}
++
+ /**
+  * pci_find_capability - query for devices' capabilities
+  * @dev: PCI device to query
+@@ -479,6 +521,9 @@ u8 pci_find_capability(struct pci_dev *dev, int cap)
+ {
+ 	u8 pos;
+ 
++	if (cap >= 0 && cap <= PCI_CAP_ID_MAX && pci_cache_capabilities(dev))
++		return dev->cap_pos[cap];
++
+ 	pos = __pci_bus_find_cap_start(dev->bus, dev->devfn, dev->hdr_type);
+ 	if (pos)
+ 		pos = __pci_find_next_cap(dev->bus, dev->devfn, pos, cap);
+diff --git a/include/linux/pci.h b/include/linux/pci.h
+index 72d1ca12a..f7020e606 100644
+--- a/include/linux/pci.h
++++ b/include/linux/pci.h
+@@ -364,6 +364,8 @@ struct pci_dev {
+ 	unsigned int	class;		/* 3 bytes: (base,sub,prog-if) */
+ 	u8		revision;	/* PCI revision, low byte of class word */
+ 	u8		hdr_type;	/* PCI header type (`multi' flag masked out) */
++	bool		cap_pos_valid;	/* cap_pos is filled (virtio devices only) */
++	u8		cap_pos[PCI_CAP_ID_MAX + 1];	/* First capability per ID */
+ #ifdef CONFIG_PCIEAER
+ 	u16		aer_cap;	/* AER capability offset */
+ 	struct aer_info	*aer_info;	/* AER info for this device */

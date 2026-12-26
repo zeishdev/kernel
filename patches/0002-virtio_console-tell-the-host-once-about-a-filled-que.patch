@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Aaqa Ishtyaq <aaqaishtyaq@gmail.com>
+Date: Sat, 26 Dec 2026 21:43:30 +0000
+Subject: [PATCH] virtio_console: tell the host once about a filled queue
+
+fill_queue() kicked the host after each buffer it added. With a queue of
+256 entries that is 256 exits for one console at boot. Add all buffers,
+then kick once.
+
+Signed-off-by: Aaqa Ishtyaq <aaqaishtyaq@gmail.com>
+---
+ drivers/char/virtio_console.c | 31 ++++++++++++++++++++++---------
+ 1 file changed, 22 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/char/virtio_console.c b/drivers/char/virtio_console.c
+index 750c15966..8d127366e 100644
+--- a/drivers/char/virtio_console.c
++++ b/drivers/char/virtio_console.c
+@@ -488,7 +488,7 @@ static struct port_buffer *get_inbuf(struct port *port)
+  *
+  * Callers should take appropriate locks.
+  */
+-static int add_inbuf(struct virtqueue *vq, struct port_buffer *buf)
++static int add_inbuf_no_kick(struct virtqueue *vq, struct port_buffer *buf)
+ {
+ 	struct scatterlist sg[1];
+ 	int ret;
+@@ -496,12 +496,19 @@ static int add_inbuf(struct virtqueue *vq, struct port_buffer *buf)
+ 	sg_init_one(sg, buf->buf, buf->size);
+ 
+ 	ret = virtqueue_add_inbuf(vq, sg, 1, buf, GFP_ATOMIC);
+-	virtqueue_kick(vq);
+ 	if (!ret)
+ 		ret = vq->num_free;
+ 	return ret;
+ }
+ 
++static int add_inbuf(struct virtqueue *vq, struct port_buffer *buf)
++{
++	int ret = add_inbuf_no_kick(vq, buf);
++
++	virtqueue_kick(vq);
++	return ret;
++}
++
+ /* Discard any unread data this port has. Callers lockers. */
+ static void discard_port_data(struct port *port)
+ {
+@@ -1304,21 +1311,27 @@ static int fill_queue(struct virtqueue *vq, spinlock_t *lock)
+ 	nr_added_bufs = 0;
+ 	do {
+ 		buf = alloc_buf(vq->vdev, PAGE_SIZE, 0);
+-		if (!buf)
+-			return -ENOMEM;
++		if (!buf) {
++			ret = -ENOMEM;
++			break;
++		}
+ 
+ 		spin_lock_irq(lock);
+-		ret = add_inbuf(vq, buf);
++		ret = add_inbuf_no_kick(vq, buf);
++		spin_unlock_irq(lock);
+ 		if (ret < 0) {
+-			spin_unlock_irq(lock);
+ 			free_buf(buf, true);
+-			return ret;
++			break;
+ 		}
+ 		nr_added_bufs++;
+-		spin_unlock_irq(lock);
+ 	} while (ret > 0);
+ 
+-	return nr_added_bufs;
++	/* Each kick is an exit to the host, so tell it once about all buffers. */
++	spin_lock_irq(lock);
++	virtqueue_kick(vq);
++	spin_unlock_irq(lock);
++
++	return ret < 0 ? ret : nr_added_bufs;
+ }
+ 
+ static void send_sigio_to_port(struct port *port)
