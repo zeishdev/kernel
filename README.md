@@ -31,6 +31,7 @@ runtime node configuration.
 | `cloud-hypervisor-x86_64.fragment` | CH x86 additions (ACPI memory and PCI hotplug) |
 | `cloud-hypervisor-aarch64.fragment` | CH arm64 additions: PL011 console (`ttyAMA0`), ACPI, PCIe host, PL061 GPIO power button, PL031 RTC |
 | `bases/` | Verbatim Firecracker v1.18.0 inputs |
+| `patches/` | Our changes to the kernel source, applied in order by `build.sh` |
 | `CVES.md`, `cve-fixed-*.txt` | CVE delta of the move, from kernel.org CNA data |
 | `test_config.py` | Static checks on the resolved configs and the pin (`python3 test_config.py`) |
 
@@ -41,6 +42,21 @@ config plus `ci.config`). Resolved config = base, then `ci.config`, then
 `ch_defconfig` of `cloud-hypervisor/linux` `ch-6.16.9`; `ch_defconfig` itself is
 not the base because it lacks much of the guest ABI (nftables/NAT, bridge,
 IA32 emulation, XFS, policy routing, ...).
+
+## Source patches
+
+Our workers are virtual machines themselves, so each exit of a guest to its VMM is
+slow, and a Cloud Hypervisor guest made thousands of them before `init` ran. The
+patches in `patches/` take away exits that serve no purpose:
+
+| Patch | Exits saved at each start |
+| --- | --- |
+| `0001` | 256: no search for Xen in a kernel without Xen support |
+| `0002` | 255: the console queue is announced once, not once per buffer |
+| `0003` | about 90 per virtio device: its PCI capabilities are read once |
+
+They change nothing for a guest that already runs. When a version bump makes one fail
+to apply, move it to the new source or delete it if upstream has the same change.
 
 ## Build
 
@@ -90,7 +106,7 @@ matter, not a guest-kernel one, but check it before rolling a CH v55 + 6.18 gues
   `cloud-hypervisor/linux` fork only carries `ch-6.12.8`, `ch-6.16.9` and
   `ch-7.2.8` branches (a 6.12.8 base, ~110 stable releases stale, was what we
   were building). The fork contributes a defconfig, not required source
-  patches, so we build the same vanilla stable tree for both VMMs and one CVE
+  patches, so we build the same stable tree plus `patches/` for both VMMs and one CVE
   stream to track.
 - `CONFIG_VMGENID` (VM Generation ID, used by Cloud Hypervisor v54+ to reseed
   the guest RNG after a snapshot restore) is in-tree and forced on in both
