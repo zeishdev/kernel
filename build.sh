@@ -164,6 +164,16 @@ setup_make_args() {
   fi
 }
 
+# Our own changes to the source, in order. A patch that no longer applies after
+# a version bump fails the build instead of being left out.
+apply_patches() {
+  local patch
+  for patch in "${SCRIPT_DIR}"/patches/*.patch; do
+    echo "Applying $(basename "${patch}")"
+    git apply "${patch}" || { echo "$(basename "${patch}") does not apply to ${KERNEL_VERSION}" >&2; exit 1; }
+  done
+}
+
 checkout_kernel() {
   linux_dir="${WORKDIR}/linux"
   mkdir -p "${WORKDIR}" "${DIST_DIR}"
@@ -191,6 +201,7 @@ checkout_kernel() {
     echo "Tag ${KERNEL_VERSION} resolved to ${actual}, expected ${KERNEL_COMMIT}" >&2
     exit 1
   fi
+  apply_patches
   # Reproducible image bytes: the sha256 in the artifact name must not depend
   # on who built it or when.
   export KBUILD_BUILD_TIMESTAMP="$(git log -1 --format=%cd --date=format:'%Y-%m-%d %H:%M:%S UTC')"
@@ -292,7 +303,9 @@ build_kernel() {
     ktarget=bzImage; kimage=arch/x86/boot/bzImage; prefix=cloud-hypervisor-kernel
   fi
   : "${JOBS:=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)}"
-  make -j "${JOBS}" "${make_args[@]}" "${ktarget}"
+  # Without a repository to look at, the patches do not add "-dirty" to the name
+  # that the guest reports.
+  GIT_DIR=/dev/null make -j "${JOBS}" "${make_args[@]}" "${ktarget}"
   [[ -f "${kimage}" ]] || { echo "build did not produce ${kimage}" >&2; exit 1; }
 
   local sha

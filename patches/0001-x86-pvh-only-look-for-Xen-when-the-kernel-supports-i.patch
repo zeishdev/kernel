@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Aaqa Ishtyaq <aaqaishtyaq@gmail.com>
+Date: Sat, 26 Dec 2026 21:43:30 +0000
+Subject: [PATCH] x86/pvh: only look for Xen when the kernel supports it
+
+A PVH guest asks 256 CPUID leaves whether it runs on Xen. Every CPUID is
+an exit to the hypervisor. Without CONFIG_XEN the answer has no use.
+
+Signed-off-by: Aaqa Ishtyaq <aaqaishtyaq@gmail.com>
+---
+ arch/x86/platform/pvh/enlighten.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/x86/platform/pvh/enlighten.c b/arch/x86/platform/pvh/enlighten.c
+index 0ee804f88..8e4e6afa4 100644
+--- a/arch/x86/platform/pvh/enlighten.c
++++ b/arch/x86/platform/pvh/enlighten.c
+@@ -124,7 +124,7 @@ static void __init hypervisor_specific_init(bool xen_guest)
+ void __init xen_prepare_pvh(void)
+ {
+ 
+-	u32 msr = xen_cpuid_base();
++	u32 msr = IS_ENABLED(CONFIG_XEN) ? xen_cpuid_base() : 0;
+ 	bool xen_guest = !!msr;
+ 
+ 	if (pvh_start_info.magic != XEN_HVM_START_MAGIC_VALUE) {
